@@ -1,0 +1,275 @@
+---
+title: "Week 11/12 Assignments"
+author: "Haille Bright"
+date: "2026-12-02"
+output: word_document
+---
+```{r}
+library(tidyverse)
+library(readxl)
+
+AVONET <- read_excel(
+  "/Users/haillebright/BIO-620 repository folder/AVONET_working.xlsx",
+  sheet = "AVONET1_BirdLife",
+  na = "NA"
+)
+
+set.seed(123)
+
+AVONET <- AVONET %>%
+  rename(Hand.Wing.Index = `Hand-Wing.Index`)
+```
+
+## Assignment 1A
+```{r}
+# Select variables relevant to the analysis
+
+birds <- AVONET %>%
+  select(Species1, Order1, Tarsus.Length,
+         Hand.Wing.Index, Mass, Habitat,
+         Migration, Primary.Lifestyle, Trophic.Level) %>%
+  drop_na(Tarsus.Length, Hand.Wing.Index)
+
+# Check the dimensions of the cleaned dataset
+
+dim(birds)
+
+# Check for missing values
+
+colSums(is.na(birds))
+```
+```{r}
+# Examine the distribution of categorical variables
+
+table(birds$Order1)
+table(birds$Habitat)
+table(birds$Migration)
+table(birds$Primary.Lifestyle)
+table(birds$Trophic.Level)
+
+# Examine continuous variables
+
+summary(birds$Mass)
+summary(birds$Tarsus.Length)
+summary(birds$Hand.Wing.Index)
+```
+Interpretation for Assignment 1A: When splitting the data, I wanted to make sure that the training, validation, and test datasets included a good representation of different bird species. I considered body mass, taxonomic order, habitat, migration, primary lifestyle, and trophic level because these variables could influence tarsus length and hand-wing index. I decided to focus on primary lifestyle, migration, and body mass when splitting the data because differences in body size, movement, and lifestyle could affect both leg length and wing shape.
+
+## Assignment 1B
+```{r}
+# Convert text NA values into actual missing values
+
+birds <- birds %>%
+  mutate(across(where(is.character), ~na_if(.x, "NA")))
+
+# Check missing values again
+
+colSums(is.na(birds))
+
+# Create body mass categories
+
+birds <- birds %>%
+  mutate(Mass.Group = ntile(Mass, 4))
+
+# Examine body mass groups
+
+table(birds$Mass.Group)
+
+# Examine combined groups for stratified sampling
+
+birds %>%
+  count(Primary.Lifestyle, Migration, Mass.Group) %>%
+  arrange(n)
+```
+```{r}
+# Create groups for stratified sampling
+
+birds <- birds %>%
+  group_by(Primary.Lifestyle, Migration, Mass.Group) %>%
+  mutate(
+    Group.Size = n(),
+    Strata = if_else(
+      Group.Size < 10,
+      "Small.Groups",
+      paste(Primary.Lifestyle, Migration,
+            Mass.Group, sep = "_")
+    )
+  ) %>%
+  ungroup()
+
+# Check the new group sizes
+
+birds %>%
+  count(Strata) %>%
+  arrange(n)
+```
+```{r}
+# Set seed for reproducibility
+
+set.seed(123)
+
+# Randomly split data within each stratum
+
+birds <- birds %>%
+  group_by(Strata) %>%
+  mutate(
+    Random = sample.int(n()),
+    Dataset = case_when(
+      Random <= n() - 2 * round(n() * 0.10) ~ "Training",
+      Random <= n() - round(n() * 0.10) ~ "Validation",
+      TRUE ~ "Test"
+    )
+  ) %>%
+  ungroup()
+
+# Create the three datasets
+
+training <- birds %>%
+  filter(Dataset == "Training")
+
+validation <- birds %>%
+  filter(Dataset == "Validation")
+
+test <- birds %>%
+  filter(Dataset == "Test")
+
+# Check sample sizes and percentages
+
+table(birds$Dataset)
+
+round(prop.table(table(birds$Dataset)) * 100, 2)
+```
+Interpretation for Assignment 1B: When I looked at the sample sizes, I noticed that some groups had a lot fewer species than others. After grouping the birds by primary lifestyle, migration, and body mass, I ended up with 63 groups, some of which only had one or two species. Since these groups were too small to be represented in all three datasets, I combined the groups with fewer than 10 species into one larger sampling group. This allowed me to keep all 11,009 species instead of removing any data. My final split was 79.96% training, 10.02% validation, and 10.02% test, which was very close to the 80:10:10 split we wanted. Some of the smaller groups may still not be represented in all three datasets, but no species were excluded from the analysis.
+
+## Assignment 2
+```{r}
+# Visualize the relationship between tarsus length
+# and hand-wing index
+
+ggplot(training, aes(x = Tarsus.Length,
+                     y = Hand.Wing.Index)) +
+  geom_point(alpha = 0.2, color = "#0072B2") +
+  labs(
+    title = "Relationship Between Tarsus Length and Hand-Wing Index",
+    x = "Tarsus Length (mm)",
+    y = "Hand-Wing Index"
+  ) +
+  theme_classic()
+```
+Interpretation for Assignment 2 Scatterplot: When looking at the scatterplot, I noticed that most bird species had shorter tarsus lengths but a wide range of hand-wing index values. There were also a few species with much longer tarsi than the rest of the birds. There doesn't appear to be a strong linear relationship between the two variables just by looking at the graph. I wanted to compare a linear and quadratic regression to see which model would describe this relationship better.
+```{r}
+# Linear regression
+
+m1 <- lm(Hand.Wing.Index ~ Tarsus.Length,
+         data = training)
+
+summary(m1)
+```
+```{r}
+# Quadratic regression
+
+m2 <- lm(Hand.Wing.Index ~ Tarsus.Length +
+           I(Tarsus.Length^2),
+         data = training)
+
+summary(m2)
+```
+```{r}
+# Generate predictions using the validation dataset
+
+pred_m1 <- predict(m1, newdata = validation)
+
+pred_m2 <- predict(m2, newdata = validation)
+
+# Calculate RMSE for both models
+
+rmse_m1 <- sqrt(mean((validation$Hand.Wing.Index - pred_m1)^2))
+
+rmse_m2 <- sqrt(mean((validation$Hand.Wing.Index - pred_m2)^2))
+
+# Calculate MAE for both models
+
+mae_m1 <- mean(abs(validation$Hand.Wing.Index - pred_m1))
+
+mae_m2 <- mean(abs(validation$Hand.Wing.Index - pred_m2))
+
+# Compare model performance
+
+validation_results <- data.frame(
+  Model = c("Linear", "Quadratic"),
+  RMSE = c(rmse_m1, rmse_m2),
+  MAE = c(mae_m1, mae_m2)
+)
+
+validation_results
+```
+```{r}
+# Generate predictions using the test dataset
+
+pred_test <- predict(m2, newdata = test)
+
+# Calculate RMSE
+
+rmse_test <- sqrt(mean((test$Hand.Wing.Index - pred_test)^2))
+
+# Calculate MAE
+
+mae_test <- mean(abs(test$Hand.Wing.Index - pred_test))
+
+# Display test results
+
+test_results <- data.frame(
+  Model = "Quadratic",
+  RMSE = rmse_test,
+  MAE = mae_test
+)
+
+test_results
+```
+```{r}
+# Add predicted values to the test dataset
+
+test$Predicted <- pred_test
+
+# Compare observed and predicted values
+
+ggplot(test, aes(x = Hand.Wing.Index, y = Predicted)) +
+  geom_point(alpha = 0.3, color = "#0072B2") +
+  geom_abline(intercept = 0, slope = 1,
+              linetype = "dashed", color = "#D55E00") +
+  labs(
+    title = "Observed vs. Predicted Hand-Wing Index",
+    x = "Observed Hand-Wing Index",
+    y = "Predicted Hand-Wing Index"
+  ) +
+  theme_classic()
+```
+Assignment 2 Interpretation: I ran both a linear and quadratic regression to see which model better explained the relationship between tarsus length and hand-wing index. Both models were statistically significant, but neither explained much of the variation in hand-wing index. The linear model explained about 0.06% of the variation, and the quadratic model explained about 0.12%. When I compared the two models using the validation dataset, I found that they performed very similarly. I decided to move forward with the quadratic model because it had a slightly lower RMSE of 15.01 compared to 15.02 for the linear model. When I ran the quadratic model on the test dataset, I got an RMSE of 14.71 and an MAE of 11.23. Looking at the graph of observed versus predicted values, I noticed that most of the predictions were around 25.5, even though the actual hand wing index values varied quite a bit. Overall, even though the quadratic model performed slightly better based on RMSE, neither model was very good at predicting hand-wing index. This makes me think that tarsus length alone is not enough to accurately predict hand-wing index and that other variables, like the body mass, migration, or primary lifestyle could help explain more of the variation.
+
+## Assignment 3
+```{r}
+# Generate predictions using the training dataset
+
+pred_train <- predict(m2, newdata = training)
+
+# Calculate training RMSE and MAE
+
+rmse_train <- sqrt(mean(
+  (training$Hand.Wing.Index - pred_train)^2
+))
+
+mae_train <- mean(abs(
+  training$Hand.Wing.Index - pred_train
+))
+
+# Compare performance across all three datasets
+
+performance <- data.frame(
+  Dataset = c("Training", "Validation", "Test"),
+  RMSE = c(rmse_train, rmse_m2, rmse_test),
+  MAE = c(mae_train, mae_m2, mae_test)
+)
+
+performance
+```
+Assignment 3 Interpretation: After comparing the training, validation, and test datasets, I think my model is more likely experiencing high bias than high variance. The RMSE and MAE values were super similar across all three datasets. If my model was overfitting, I would expect it to perform much better on the training data than on the validation and test data, which was not the case! The low R2 value and the graph from Assignment 2  showed that the model struggled to explain the variation in hand-wing index. I think the model might be underfitting because tarsus length by itself doesnt capture enough of the variation between bird species. Adding other variables like body mass, migration, or primary lifestyle, could possibly improve the model. even though these results suggest high bias, I cant say for certain how much of the prediction error comes from bias, variance, or natural variation in the data based on just one split.
